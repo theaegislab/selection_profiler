@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import config
 from selection.annotate import label_mutations
 from selection.estimate import estimate_all, hypermutated
+from selection.genes import run_class
 from selection.genetics import channel
 from selection.vcf import merge_regions
 
@@ -39,6 +40,7 @@ def main():
     sites = pd.read_csv(config.WORK / "coding_sites.tsv.gz", sep="\t")
     introns = pd.read_csv(config.WORK / "introns.tsv", sep="\t")
     opportunities = pd.read_csv(config.WORK / "opportunities.tsv", sep="\t")
+    indel_opportunities = pd.read_csv(config.WORK / "indel_opportunities.tsv", sep="\t")
     muts, samples = load_mutations()
     print(f"{len(muts)} mutations in {muts['sample'].nunique()} of {len(samples)} tumours")
 
@@ -77,10 +79,18 @@ def main():
     n_bad = int((is_intron_snv & labelled.channel.isna()).sum())
     labelled = labelled[~(is_intron_snv & labelled.channel.isna())]      # N in context
     print(f"dropped {n_bad} intronic SNVs with an N in their trinucleotide context")
+
+    # homopolymer run-length class of each indel, at its first affected base (POS + 1);
+    # used for intronic indels (the background), kept for coding ones for checking
+    is_indel = labelled.label.isin(["intron_indel", "frameshift", "inframe"])
+    labelled["run_class"] = pd.NA
+    labelled.loc[is_indel, "run_class"] = [
+        run_class(genome, c, p + 1)
+        for c, p in zip(labelled.chrom[is_indel], labelled.pos[is_indel])]
     labelled.to_csv(config.WORK / "labelled_mutations.tsv.gz", sep="\t", index=False)
     print(labelled.groupby(["cohort", "label"]).size().unstack().to_string())
 
-    results = estimate_all(labelled, genes, opportunities)
+    results = estimate_all(labelled, genes, opportunities, indel_opportunities)
     results.to_csv(config.RESULTS / "selection_all_genes.tsv", sep="\t", index=False)
     samples.groupby("cohort").size().rename("n_tumours") \
         .to_csv(config.RESULTS / "cohorts.tsv", sep="\t")

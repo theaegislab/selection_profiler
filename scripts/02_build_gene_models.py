@@ -6,6 +6,8 @@ Writes to work/:
   introns.tsv        intron intervals per gene (1-based, inclusive)
   opportunities.tsv  per gene and type (synonymous/missense/nonsense/intron), the number of
                      possible substitutions in each of the 96 channels
+  indel_opportunities.tsv  per gene and type (cds/intron), the number of homopolymer runs
+                     starting there, by run length (run1 .. run7, run8 = 8 or longer)
 """
 import sys
 from pathlib import Path
@@ -34,7 +36,7 @@ def main():
     not_in_mane = [g for g in wanted if g not in transcripts]
     print(f"{len(wanted)} genes requested; not in MANE Select (skipped): {not_in_mane}")
 
-    gene_rows, site_rows, intron_rows, opp_rows, bad_cds = [], [], [], [], []
+    gene_rows, site_rows, intron_rows, opp_rows, run_rows, bad_cds = [], [], [], [], [], []
     for name in wanted:
         if name not in transcripts:
             continue
@@ -46,6 +48,9 @@ def main():
         introns = G.intron_intervals(tx, all_exons)
         coding_opp = G.coding_opportunities(sites)
         intron_opp = G.intron_opportunities(tx["chrom"], introns, genome)
+        for kind, intervals in [("cds", tx["cds"]), ("intron", introns)]:
+            runs = G.run_opportunities(tx["chrom"], intervals, genome)
+            run_rows.append({"gene": name, "type": kind, **dict(zip(G.RUN_CLASSES, runs))})
 
         gene_rows.append({"gene": name, "chrom": tx["chrom"], "strand": tx["strand"],
                           "start": tx["start"], "end": tx["end"],
@@ -62,6 +67,7 @@ def main():
     pd.DataFrame(site_rows).to_csv(config.WORK / "coding_sites.tsv.gz", sep="\t", index=False)
     pd.DataFrame(intron_rows).to_csv(config.WORK / "introns.tsv", sep="\t", index=False)
     pd.DataFrame(opp_rows).to_csv(config.WORK / "opportunities.tsv", sep="\t", index=False)
+    pd.DataFrame(run_rows).to_csv(config.WORK / "indel_opportunities.tsv", sep="\t", index=False)
 
     print(f"{len(genes)} gene models written to {config.WORK}")
     print(genes[genes.gene.isin([config.FOCUS_GENE, *config.CONTROL_GENES])].to_string(index=False))

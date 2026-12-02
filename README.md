@@ -33,11 +33,20 @@ intronic mutations of all analysed genes pooled together:
 
 * SNVs: a rate per site for each of the 96 trinucleotide channels (e.g. `ACG>T`) =
   intronic SNVs in that channel / intronic sites where that change is possible;
-* indels: a rate per base pair = intronic indels / intronic bp, and the fraction of those
-  indels whose length is not a multiple of 3.
+* indels: a rate per **homopolymer run** for each run-length class (1, 2, …, 7, ≥ 8 bp) =
+  intronic indels in runs of that class / intronic runs of that class; and the same for
+  frameshift-length indels (length not a multiple of 3). A run is a maximal stretch of one
+  base (length 1 = an ordinary base). VCF indels are left-aligned, so an indel in a run sits
+  at the run's first base (`POS+1`): each run is one opportunity, counted where it starts.
 
 So `expected_missense = Σ_channels rate[channel] × (missense sites in the gene's CDS, that channel)`,
-and `expected_frameshift = indel rate × CDS length × frameshift fraction`.
+and `expected_frameshift = Σ_classes frameshift_rate[class] × (runs of that class starting in the CDS)`.
+
+Why run-length classes: indel rates rise steeply with run length (slippage), and introns
+contain many more long runs than coding sequence. In this data, runs ≥ 8 bp are 0.1% of
+intronic runs (≈ 0 in CDS) but carry 25–39% of intronic indels, and their indel rate is ~460×
+that of an ordinary base. A single rate per bp overestimated coding indels 1.4–1.8×
+(TTN, the neutral control, came out at a frameshift ratio of ~0.2).
 Dividing by the reference cancels the gene's own overall mutation rate, so only *relative*
 rates matter. **ratio = 1: neutral; > 1: positive selection; < 1: negative selection.**
 
@@ -199,9 +208,9 @@ python -m pytest -q tests                  # about 30 s
 
 | file | what it checks |
 |---|---|
-| `test_models.py` | **the two models.** A hand-calculated example for every model × class; the CI against SciPy's exact binomial interval; edge cases (zero counts); ratios unchanged when all rates are scaled; **simulations**: neutral genes give median ratio ≈ 1 and ≥ 93% CI coverage at any gene mutation rate; selection injected into one class (×1.5 missense, ×4 nonsense, ×3 frameshift) is recovered by both models while other classes stay at 1; and a coding-only rate increase fools the intron model but not dN/dS. |
-| `test_estimate.py` | the whole background + model step on a tiny labelled table, by hand; q-values |
-| `test_genes.py` | gene models on a 96-bp synthetic gene on both strands: CDS, the 36 coding sites classified by hand (23 missense, 3 nonsense, 3 synonymous, 7 stop-lost), channels, introns, GTF parsing |
+| `test_models.py` | **the two models.** A hand-calculated example for every model × class; the CI against SciPy's exact binomial interval; edge cases (zero counts); ratios unchanged when all rates are scaled; **simulations**: neutral genes give median ratio ≈ 1 and ≥ 93% CI coverage at any gene mutation rate; selection injected into one class (×1.5 missense, ×4 nonsense, ×3 frameshift) is recovered by both models while other classes stay at 1; and a coding-only rate increase fools the intron model but not dN/dS. Simulated introns have the real run-length composition (rich in long runs), and a flat per-bp indel rate is shown to be biased. |
+| `test_estimate.py` | the whole background + model step on a tiny labelled table, by hand; q-values; the indel background follows run-length classes; hypermutation cutoff |
+| `test_genes.py` | gene models on a 96-bp synthetic gene on both strands: CDS, the 36 coding sites classified by hand (23 missense, 3 nonsense, 3 synonymous, 7 stop-lost), channels, introns, homopolymer runs counted by hand (same on both strands), GTF parsing |
 | `test_annotate.py` | labelling of coding SNVs, frameshift/in-frame indels, intronic mutations |
 | `test_genetics.py` | codon table, channels and their strand symmetry, SNV consequences |
 | `test_vcf.py` | PASS / multi-allelic filtering, region queries, splitting a GDC VCF |
@@ -220,6 +229,9 @@ set; inverting the CI transformation) and confirming that the suite fails.
 2. **dN/dS frameshift** scales the cohort's intronic indel rate by the gene's
    synonymous-SNV rate, so it assumes that the gene's indel:SNV rate ratio equals the
    cohort's. The intron-model frameshift needs no such assumption.
+   **Indel context** covers single-base runs only; dinucleotide and longer tandem repeats
+   are not modelled (an indel in such a repeat is classed by the single-base run at
+   `POS+1`).
 3. **Pooled cohorts.** Rates are pooled over tumours, so the most highly mutated tumours
    below the hypermutation cutoff still contribute most mutations, and their spectrum
    dominates the expectation. This is exact for the expected counts (they are sums over

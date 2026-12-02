@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import false_discovery_control
 
-from .genes import CLASSES
+from .genes import CLASSES, MAX_RUN, RUN_CLASSES
 from .models import estimate_background, expected_counts, run_models
 
 COUNTED = ["synonymous", "missense", "nonsense", "frameshift", "intron_snv", "intron_indel"]
@@ -17,40 +17,47 @@ def hypermutated(muts, span_bp, max_per_mb):
     return n[n.per_mb > max_per_mb].reset_index(drop=True)
 
 
-def cohort_background(labelled, intron_opp, intron_bp):
+def cohort_background(labelled, intron_opp, intron_runs):
     """Neutral rates of one cohort, pooled over the introns of all genes.
-    labelled:   that cohort's labelled mutations (columns label, channel, indel_length)
-    intron_opp: {gene: length-96 array}, intron_bp: {gene: int}"""
+    labelled:    that cohort's labelled mutations (columns label, channel, run_class,
+                 indel_length)
+    intron_opp:  {gene: length-96 array}; intron_runs: {gene: length-MAX_RUN array}"""
     snvs = labelled[labelled.label == "intron_snv"]
     indels = labelled[labelled.label == "intron_indel"]
+    fs = indels[indels.indel_length % 3 != 0]
+    by_run = lambda d: np.bincount(d.run_class.astype(int), minlength=MAX_RUN)
     return estimate_background(
         intron_snvs_by_channel=np.bincount(snvs.channel.astype(int), minlength=96),
         intron_opportunities=sum(intron_opp.values()),
-        n_intron_indels=len(indels),
-        n_intron_frameshift_length=int((indels.indel_length % 3 != 0).sum()),
-        intron_bp=sum(intron_bp.values()))
+        intron_indels_by_run=by_run(indels),
+        intron_frameshifts_by_run=by_run(fs),
+        intron_runs=sum(intron_runs.values()))
 
 
-def estimate_all(labelled, genes, opportunities):
-    """labelled:      mutations with columns gene, cohort, sample, label, channel, indel_length
-    genes:         DataFrame with gene, cds_length, intron_bp
-    opportunities: DataFrame with gene, type and the 96 channel columns
+def estimate_all(labelled, genes, opportunities, indel_opportunities):
+    """labelled:            mutations with columns gene, cohort, label, channel (intronic
+                         SNVs), run_class (intronic indels), indel_length
+    genes:               DataFrame with column gene
+    opportunities:       DataFrame with gene, type and the 96 channel columns
+    indel_opportunities: DataFrame with gene, type (cds / intron) and the RUN_CLASSES columns
     Returns one row per gene x cohort x model x class."""
     channels = [c for c in opportunities.columns if ">" in c]       # the 96 channel columns
     assert len(channels) == 96
     opp = {(g, t): v for g, t, v in zip(opportunities.gene, opportunities.type,
                                         opportunities[channels].to_numpy(float))}
     intron_opp = {g: opp[g, "intron"] for g in genes.gene}
-    intron_bp = dict(zip(genes.gene, genes.intron_bp))
+    runs = {(g, t): v for g, t, v in zip(indel_opportunities.gene, indel_opportunities.type,
+                                         indel_opportunities[RUN_CLASSES].to_numpy(float))}
+    intron_runs = {g: runs[g, "intron"] for g in genes.gene}
 
     rows = []
     for cohort, sub in labelled.groupby("cohort"):
-        bg = cohort_background(sub, intron_opp, intron_bp)
+        bg = cohort_background(sub, intron_opp, intron_runs)
         counts = sub.groupby(["gene", "label"]).size()
         for g in genes.itertuples():
             observed = {k: int(counts.get((g.gene, k), 0)) for k in COUNTED}
-            exp = expected_counts({c: opp[g.gene, c] for c in CLASSES}, g.cds_length,
-                                  intron_opp[g.gene], g.intron_bp, bg)
+            exp = expected_counts({c: opp[g.gene, c] for c in CLASSES}, runs[g.gene, "cds"],
+                                  intron_opp[g.gene], intron_runs[g.gene], bg)
             for r in run_models(observed, exp):
                 rows.append({"gene": g.gene, "cohort": cohort, **r})
     res = pd.DataFrame(rows)

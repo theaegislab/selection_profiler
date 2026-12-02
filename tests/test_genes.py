@@ -115,3 +115,41 @@ def test_read_mane_gtf(tmp_path):
     assert tx["GENE1"] == {"chrom": "chr1", "strand": "+", "start": 100, "end": 400,
                            "cds": [(120, 150), (300, 350), (351, 353)]}
     assert exons == {"chr1": [(100, 150), (300, 400)]}
+
+
+# ------------------------------------------------------------------- homopolymer runs
+def test_homopolymer_runs():
+    starts, lengths = G.homopolymer_runs("AAGCCCCT")
+    assert starts.tolist() == [0, 2, 3, 7] and lengths.tolist() == [2, 1, 4, 1]
+
+
+@pytest.mark.parametrize("make", [plus, minus])
+def test_run_opportunities_counted_by_hand(make):
+    """Plus strand. CDS ATGAAA | TGGTAA, preceded by C and followed by GT / C:
+         A T G AAA  T GG T AA  -> runs of length 1: 5, length 2: 2, length 3: 1  (= 12 bp)
+       Intron GT + A x 40 + AG: G, T, a run of 41 A (the A of 'AG' joins it), G
+         -> length 1: 3, length >= 8: 1  (= 44 bp)
+       Minus strand (CDS TTACCA | TTTCAT, intron CT + T x 41 + AC): the same counts."""
+    tx, genome = make()
+    cds = G.run_opportunities("chrT", tx["cds"], genome)
+    assert cds.tolist() == [5, 2, 1, 0, 0, 0, 0, 0]
+    assert G.run_opportunities("chrT", [(27, 70)], genome).tolist() == [3, 0, 0, 0, 0, 0, 0, 1]
+    # the analysed intron (37-60, after removing 10 bp splice flanks) lies inside the long
+    # run, which starts in the flank: its indels sit in the flank, so nothing is counted
+    introns = G.intron_intervals(tx, {"chrT": tx["cds"]})
+    assert G.run_opportunities("chrT", introns, genome).sum() == 0
+
+
+def test_run_opportunities_count_a_run_where_it_starts():
+    genome = FakeGenome({"c": "GAAAAT"})
+    # the AAAA run starts at position 2: counted for an interval containing 2, not for 3-6
+    assert G.run_opportunities("c", [(2, 2)], genome).tolist() == [0, 0, 0, 1, 0, 0, 0, 0]
+    assert G.run_opportunities("c", [(3, 6)], genome).tolist() == [1, 0, 0, 0, 0, 0, 0, 0]
+
+
+def test_run_class():
+    tx, genome = plus()
+    assert G.run_class(genome, "chrT", 24) == 2       # first A of AAA: length 3 -> index 2
+    assert G.run_class(genome, "chrT", 26) == 2       # last A of AAA
+    assert G.run_class(genome, "chrT", 50) == 7       # inside the 41-A run: >= 8
+    assert G.run_class(genome, "chrT", 22) == 0       # T of ATG

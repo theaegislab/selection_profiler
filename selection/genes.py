@@ -4,7 +4,9 @@ For every gene we need three things:
   1. its coding sequence (CDS, including the stop codon), as a list of genomic positions;
   2. its introns: the transcript span minus every MANE exon (of any gene) +/- EXON_FLANK bp;
   3. "opportunities": how many possible substitutions of each of the 96 trinucleotide
-     channels fall in each class (synonymous / missense / nonsense) or in the introns.
+     channels fall in each class (synonymous / missense / nonsense) or in the introns;
+     and, for indels, how many homopolymer runs of each length class start in the CDS or
+     in the introns (see run_opportunities).
 
 Coordinates are 1-based and inclusive throughout, as in GTF and VCF.
 `genome` is anything with a pysam.FastaFile-style method fetch(chrom, start0, end0)
@@ -20,6 +22,8 @@ from .genetics import COMP, channel, snv_class, translate
 
 EXON_FLANK = 10          # bp either side of an exon excluded from introns (splice sites)
 CLASSES = ["synonymous", "missense", "nonsense"]
+MAX_RUN = 8              # homopolymer run-length classes 1, 2, ..., 7 and >= 8
+RUN_CLASSES = [f"run{n}" for n in range(1, MAX_RUN + 1)]
 PRIMARY_CHROM = re.compile(r"^chr([0-9]+|X|Y)$")   # MANE also places some genes on alt/fix patches
 
 
@@ -138,3 +142,62 @@ def coding_opportunities(sites):
         if r["class"] in opp and r["channel"] is not None:
             opp[r["class"]][r["channel"]] += 1
     return opp
+
+
+# ------------------------------------------------------------------------- indel context
+# Indel rates depend strongly on the homopolymer run they occur in (polymerase slippage),
+# and introns contain many more long runs than coding sequence. So, as SNVs have 96
+# trinucleotide channels, indels have run-length classes: a run is a maximal stretch of one
+# base (length 1 = an ordinary base), classed 1..7 or >= 8 (class index 0..7).
+# VCF indels are left-aligned, so an indel in a run is placed at the run's first base
+# (POS + 1). Each run is therefore one opportunity, counted where it starts. Runs are read
+# on the forward strand, so a gene and its reverse complement have the same opportunities.
+
+def homopolymer_runs(seq):
+    """(start offsets, lengths) of the maximal single-base runs of seq."""
+    a = np.frombuffer(seq.encode(), dtype=np.uint8)
+    if len(a) == 0:
+        return np.array([], int), np.array([], int)
+    starts = np.r_[0, np.flatnonzero(a[1:] != a[:-1]) + 1]
+    return starts, np.diff(np.r_[starts, len(a)])
+
+
+def run_opportunities(chrom, intervals, genome):
+    """Length-MAX_RUN array: homopolymer runs, by length class, whose first base lies in
+    the (1-based inclusive) intervals. Run lengths are measured on the genome, so a run may
+    extend beyond its interval. Runs of N are not counted."""
+    opp = np.zeros(MAX_RUN)
+    for s, e in merge_intervals(intervals):
+        lo = max(1, s - MAX_RUN)                                   # padding: see a run's
+        seq = genome.fetch(chrom, lo - 1, e + MAX_RUN).upper()    # true start and length
+        starts, lengths = homopolymer_runs(seq)
+        pos = starts + lo
+        keep = (pos >= s) & (pos <= e) & (np.frombuffer(seq.encode(), np.uint8)[starts] != ord("N"))
+        opp += np.bincount(np.minimum(lengths[keep], MAX_RUN) - 1, minlength=MAX_RUN)
+    return opp
+
+
+def run_class(genome, chrom, pos):
+    """Run-length class index (0 = length 1, ..., MAX_RUN-1 = length >= MAX_RUN) of the
+    homopolymer run containing 1-based pos."""
+    lo = max(1, pos - MAX_RUN)
+    seq = genome.fetch(chrom, lo - 1, pos + MAX_RUN).upper()
+    i = pos - lo
+    left = i
+    while left > 0 and seq[left - 1] == seq[i]:
+        left -= 1
+    right = i
+    while right < len(seq) - 1 and seq[right + 1] == seq[i]:
+        right += 1
+    return min(right - left + 1, MAX_RUN) - 1
+
+
+def merge_intervals(intervals):
+    """Sorted, merged (s, e) intervals; touching intervals are joined."""
+    out = []
+    for s, e in sorted(intervals):
+        if out and s <= out[-1][1] + 1:
+            out[-1] = (out[-1][0], max(e, out[-1][1]))
+        else:
+            out.append((s, e))
+    return out
