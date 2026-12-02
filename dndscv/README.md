@@ -58,8 +58,9 @@ bash dndscv/run_dndscv_o2.sh
    `FROM_STEP=2 bash dndscv/run_dndscv_o2.sh` reruns from here, reusing the extracted mutations.
 4. `03_compare.py`: sets dndscv beside the main workflow's models (`comparison.tsv`,
    `comparison.png/.pdf`).
-5. `04_dndscv_figure.py`: dndscv on its own (`dndscv_all_genes.png/.pdf`). Runs in the same
-   job as step 4.
+5. `04_dndscv_figure.py`: dndscv on its own, all genes (`dndscv_all_genes.png/.pdf`).
+6. `05_kmt2c_dndscv.py [GENE]`: KMT2C (or any gene) under dndscv, with CIs
+   (`KMT2C_dndscv.tsv`, `KMT2C_dndscv.png/.pdf`). Steps 4-6 run in the same job.
 
 The environment used by every job is in `env.sh`:
 
@@ -93,6 +94,7 @@ packages and versions are written to `dndscv/R_packages.tsv`.
 | `comparison.tsv` | both cohorts: every gene × method (`dNdS`, `intron` from the main workflow; `dndscv`) × class (`missense`, `nonsense`, `frameshift`) with ratio and 95% CI |
 | `comparison.png/.pdf` | A: KMT2C and TTN, all methods and classes; B: per gene, dndscv vs the main dN/dS model (missense, nonsense); C: per gene, dndscv vs the intron model (missense, nonsense, frameshift) |
 | `dndscv_all_genes.png/.pdf` | dndscv only: per-gene ratio for every gene with ≥ 1 mutation of the class (grey), by class and cohort, with KMT2C, TTN and classical cancer genes highlighted. Genes with no mutation of the class can't be drawn on the log axis; the count is under each strip, and for rare classes the grey cloud sits above 1 for that reason |
+| `KMT2C_dndscv.tsv`, `KMT2C_dndscv.png/.pdf` | KMT2C: missense, nonsense, essential splice and frameshift ratios with 95% CIs, observed and expected counts (expected = observed / ratio, after dndscv's per-gene rate adjustment) and dndscv's q-value, per cohort |
 | `*_excluded.tsv` | tumours dndscv dropped for > 3000 coding mutations |
 
 dndscv reports no CI for `wind`. The CI here is a likelihood-ratio interval under dndscv's own
