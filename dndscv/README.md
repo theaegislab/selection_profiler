@@ -89,7 +89,7 @@ packages and versions are written to `dndscv/R_packages.tsv`.
 | `*_geneci.tsv` | per-gene missense, nonsense and splice dN/dS with 95% profile-likelihood CIs (`dndscv::geneci`), IMPACT genes + TTN |
 | `*_geneindels.tsv` | per-gene frameshift ratio `wind` = observed / expected frameshift indels, IMPACT genes + TTN, with a 95% CI |
 | `comparison.tsv` | both cohorts: every gene × method (`dNdS`, `intron` from the main workflow; `dndscv`) × class (`missense`, `nonsense`, `frameshift`) with ratio and 95% CI |
-| `comparison.png/.pdf` | A: KMT2C and TTN, all methods and classes; B: per gene, dndscv vs the intron model |
+| `comparison.png/.pdf` | A: KMT2C and TTN, all methods and classes; B: per gene, dndscv vs the main dN/dS model (missense, nonsense); C: per gene, dndscv vs the intron model (missense, nonsense, frameshift) |
 | `*_excluded.tsv` | tumours dndscv dropped for > 3000 coding mutations |
 
 dndscv reports no CI for `wind`. The CI here is a likelihood-ratio interval under dndscv's own
