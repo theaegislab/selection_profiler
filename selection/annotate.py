@@ -39,6 +39,8 @@ def label_mutations(muts, coding_sites, introns):
     introns:      list of (start, end)
     Returns a copy of muts with a 'label' column (NaN = not counted)."""
     muts = muts.copy()
+    if muts.empty:                      # a gene with no mutations in its span
+        return muts.assign(label=pd.Series(dtype=object), indel_length=pd.Series(dtype=int))
     snv = is_snv(muts).to_numpy()
     site = np.where(snv, muts["pos"], muts["pos"] + 1)
     label = pd.Series(np.nan, index=muts.index, dtype=object)
@@ -49,9 +51,8 @@ def label_mutations(muts, coding_sites, introns):
     label[snv] = np.array(coding_label, dtype=object)[snv]
 
     # coding indels
-    cds = set(coding_sites["pos"])
-    indel_len = (muts["ref"].str.len() - muts["alt"].str.len()).abs().to_numpy()
-    in_cds = np.array([s in cds for s in site])
+    indel_len = (muts["ref"].str.len() - muts["alt"].str.len()).abs().to_numpy(dtype=int)
+    in_cds = np.isin(site, coding_sites["pos"].to_numpy())
     label[~snv & in_cds & (indel_len % 3 != 0)] = "frameshift"
     label[~snv & in_cds & (indel_len % 3 == 0)] = "inframe"
 

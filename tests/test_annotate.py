@@ -30,3 +30,11 @@ def test_label_mutations():
                                          "intron_snv", "intron_indel"]
     assert pd.isna(out["label"].iloc[6])
     assert out["indel_length"].tolist() == [0, 0, 1, 3, 0, 1, 0]
+
+
+def test_gene_without_mutations():
+    # real data: a gene with no mutations in its span (empty but string-typed columns)
+    muts = pd.DataFrame({"chrom": ["chr1"], "pos": [5], "ref": ["C"], "alt": ["A"]}).iloc[:0]
+    sites = pd.DataFrame({"pos": [10], "alt": ["A"], "class": ["missense"]})
+    out = label_mutations(muts, sites, [(100, 200)])
+    assert out.empty and {"label", "indel_length"} <= set(out.columns)
