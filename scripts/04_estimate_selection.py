@@ -1,0 +1,78 @@
+"""Step 4. Label the mutations of each gene, estimate the neutral background of each cohort,
+and run both models for every gene and cohort.
+
+Writes:
+  work/labelled_mutations.tsv.gz      every counted mutation, with gene and label (for checking)
+  results/selection_all_genes.tsv     gene, cohort, model, class, observed, expected, ratio,
+                                      ci_low, ci_high, p_value, reference, observed_reference
+  results/cohorts.tsv                 number of tumours per cohort
+"""
+import glob
+import sys
+from pathlib import Path
+
+import pandas as pd
+import pysam
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import config
+from selection.annotate import label_mutations
+from selection.estimate import estimate_all
+from selection.genetics import channel
+
+
+def load_mutations():
+    """All parts of step 3, checking that each sample was processed exactly once."""
+    done = [s for f in sorted(glob.glob(str(config.WORK / "mutations" / "*.done")))
+            for s in Path(f).read_text().split()]
+    samples = pd.read_csv(config.ROOT / "reference" / "tcga_samples.tsv", sep="\t")
+    assert sorted(done) == sorted(samples["sample"]), \
+        "step 3 incomplete or run twice with different --of: check work/mutations/"
+    parts = sorted(glob.glob(str(config.WORK / "mutations" / "*.tsv.gz")))
+    return pd.concat([pd.read_csv(p, sep="\t") for p in parts], ignore_index=True), samples
+
+
+def main():
+    genes = pd.read_csv(config.WORK / "genes.tsv", sep="\t")
+    sites = pd.read_csv(config.WORK / "coding_sites.tsv.gz", sep="\t")
+    introns = pd.read_csv(config.WORK / "introns.tsv", sep="\t")
+    opportunities = pd.read_csv(config.WORK / "opportunities.tsv", sep="\t")
+    muts, samples = load_mutations()
+    print(f"{len(muts)} mutations in {muts['sample'].nunique()} of {len(samples)} tumours")
+
+    labelled = []
+    for g in genes.itertuples():
+        m = muts[(muts.chrom == g.chrom) & (muts.pos >= g.start - 1) & (muts.pos <= g.end)]
+        lab = label_mutations(m, sites[sites.gene == g.gene],
+                              list(introns.loc[introns.gene == g.gene, ["start", "end"]]
+                                   .itertuples(index=False, name=None)))
+        labelled.append(lab.dropna(subset=["label"]).assign(gene=g.gene))
+    labelled = pd.concat(labelled, ignore_index=True)
+
+    # trinucleotide channel of each intronic SNV (coding SNVs need none: their expected
+    # counts come from the opportunities, not from the observed channels)
+    genome = pysam.FastaFile(str(config.REFERENCE_FASTA))
+    is_intron_snv = labelled.label == "intron_snv"
+    labelled["channel"] = pd.NA
+    labelled.loc[is_intron_snv, "channel"] = [
+        channel(genome.fetch(c, p - 2, p + 1), a)
+        for c, p, a in zip(labelled.chrom[is_intron_snv], labelled.pos[is_intron_snv],
+                           labelled.alt[is_intron_snv])]
+    n_bad = int((is_intron_snv & labelled.channel.isna()).sum())
+    labelled = labelled[~(is_intron_snv & labelled.channel.isna())]      # N in context
+    print(f"dropped {n_bad} intronic SNVs with an N in their trinucleotide context")
+    labelled.to_csv(config.WORK / "labelled_mutations.tsv.gz", sep="\t", index=False)
+    print(labelled.groupby(["cohort", "label"]).size().unstack().to_string())
+
+    results = estimate_all(labelled, genes, opportunities)
+    config.RESULTS.mkdir(exist_ok=True)
+    results.to_csv(config.RESULTS / "selection_all_genes.tsv", sep="\t", index=False)
+    samples.groupby("cohort").size().rename("n_tumours") \
+        .to_csv(config.RESULTS / "cohorts.tsv", sep="\t")
+
+    focus = results[results.gene == config.FOCUS_GENE]
+    print(focus.round(3).to_string(index=False))
+
+
+if __name__ == "__main__":
+    main()

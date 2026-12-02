@@ -1,143 +1,209 @@
-# Selection on *KMT2C* mutations in cancer — standalone analysis
+# Selection on KMT2C mutations in TCGA whole genomes
 
-Estimates what fraction of *KMT2C* missense, nonsense, frameshift, in-frame and structural-variant
-events are under positive selection, pan-cancer and in breast cancer, across six cohorts
-(TCGA pan-cancer, TCGA-BRCA, three MSK panel cohorts, ICGC-560 breast WGS, SCAN-B breast WGS),
-plus a biallelic-inactivation analysis.
+How much stronger, or weaker, is the observed rate of **missense, nonsense and frameshift**
+mutations in *KMT2C* than expected under neutrality? The question is answered separately for
+**breast cancer** (TCGA-BRCA) and **all other cancers** (the other 31 TCGA projects); the two
+sets of tumours do not overlap. The same analysis is run on the 468 genes of the
+MSK-IMPACT panel, which gives known drivers to compare against, and on **TTN**, a similarly large
+gene that is probably not under selection.
 
-The written-up result is **`kmt2c_selection_report.md`**. Its figures are plain relative links to
-`figures/*.png`, so it renders with images in any Markdown editor, on GitHub, or through pandoc:
+Structural variants are not considered.
 
-```bash
-pandoc kmt2c_selection_report.md -o report.pdf        # or --self-contained -o report.html
+*This is the simplified workflow (branch `simple-workflow`). The original, more extensive
+analysis (six cohorts, structural variants, biallelic events) is on branch `main`.*
+
+## The two models
+
+Both report the same quantity for a mutation class X (missense, nonsense or frameshift) in one
+gene and one cohort:
+
+```
+ratio = (observed_X / expected_X) / (observed_ref / expected_ref)
 ```
 
-This README is about rerunning the code.
+where *ref* is a set of mutations **in the same gene** that are assumed to be neutral:
 
----
+| model | neutral reference ("ref") |
+|---|---|
+| **dN/dS** | the gene's synonymous SNVs |
+| **intron** | the gene's own intronic mutations: SNVs for missense/nonsense, indels for frameshifts |
 
-## What this project is, and what it is not
+The expected counts come from the cohort's **neutral mutation rates**, estimated from the
+intronic mutations of all analysed genes pooled together:
 
-The analysis was originally done interactively, one cell at a time, in a single long-lived Python
-kernel. These scripts are those cells, **verbatim**, regrouped into stages. That has two
-consequences worth knowing before you read the code:
+* SNVs: a rate per site for each of the 96 trinucleotide channels (e.g. `ACG>T`) =
+  intronic SNVs in that channel / intronic sites where that change is possible;
+* indels: a rate per base pair = intronic indels / intronic bp, and the fraction of those
+  indels whose length is not a multiple of 3.
 
-* It is working code, not refactored code. Variable names are short, cells are not functions, and
-  some stages print more than they save. Nothing has been rewritten to look tidier, because
-  rewriting it would mean the published numbers no longer come from the code you are reading.
-* Where a later cell needed an object an earlier cell had built in memory and never written to
-  disk, packaging had to add an explicit handoff. That is `save_state` / `load_state` in
-  `src/_helpers.py`, and it is the only machinery in this project that did not exist in the
-  original run.
+So `expected_missense = Σ_channels rate[channel] × (missense sites in the gene's CDS, that channel)`,
+and `expected_frameshift = indel rate × CDS length × frameshift fraction`.
+Dividing by the reference cancels the gene's own overall mutation rate, so only *relative*
+rates matter. **ratio = 1: neutral; > 1: positive selection; < 1: negative selection.**
 
-A full verbatim transcript of all 200 executed cells, including the attempts that failed, is in
-`session_execution_log.md`.
+**Confidence interval and p-value.** Given n = observed_X + observed_ref, observed_X is binomial
+with p = ratio·E_X / (ratio·E_X + E_ref). The exact (Clopper–Pearson) 95% interval for p is
+converted into an interval for the ratio; the p-value is the exact binomial test of ratio = 1.
+q-values are Benjamini–Hochberg across genes, per cohort × model × class.
 
----
+**Why two models.** dN/dS assumes synonymous sites are neutral and mutate like the
+non-synonymous ones. The intron model instead assumes the gene's CDS mutates at the same rate
+as its own introns. They fail in different ways (see Caveats); agreement between them is
+reassuring.
 
-## Install
+All of this is in about 60 lines: `selection/models.py`.
 
-```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-pip install --only-binary=:all: bx-python      # bigWig reader; its sdist does not build everywhere
-```
+### Definitions
 
-R (>= 4.0) is needed only for `src/06b_rearrangements.R`.
-
-Then edit **`config.py`**: set `LOCAL_DATA_ROOT` to wherever the ICGC-560 / SCAN-B / Battenberg
-call files live. Everything else resolves from there.
-
----
-
-## Run order
-
-Stages write intermediates to `work/`, tables to `results/`, figures to `figures/`.
-`res_path()` makes every stage prefer a file this run produced and fall back to the shipped copy in
-`data/`, so you can run a later stage without rerunning the whole chain.
-
-| # | script | needs | time | produces |
-|---|---|---|---|---|
-| 1 | `01_gene_model.py` | Ensembl REST | ~5 min | all 44,208 possible KMT2C coding SNVs |
-| 2 | `02_tcga_mafs.py` | GDC, ~820 MB | 1-3 h | 2,570,542 TCGA mutations |
-| 3 | `03_background_spectrum.py` | stage 2 | ~20 min | 1,607-gene background, 96-channel spectra |
-| 4 | `04_dnds_point_indel.py` | stages 2-3 | ~2 min | `kmt2c_selection_results.csv` |
-| 5 | `05_sv_panels.py` | cBioPortal, Ensembl | ~15 min | `sv_panels.csv` |
-| 6 | `06_wgs_breast.py` | **local Drive**, Ensembl | ~30 min | `kmt2c_selection_wgs_breast.csv` |
-| 6b | `06b_rearrangements.R` | **local Drive** | ~5 min | ICGC-560 rearrangements and breakpoints |
-| 7 | `07_sv_null_model.py` | `fetch_public_data.py`, 6, 6b | ~20 min | `sv_null_model_results.csv` |
-| 8 | `08_inframe_indels.py` | stages 1, 6 | ~1 min | `kmt2c_inframe_indels.csv` |
-| 9a | `09a_extract_icgc560.sh` | **local Drive** | ~10 min | KMT2C rows from the ICGC-560 calls |
-| 9 | `09_biallelic_icgc560.py` | stage 9a | ~2 min | `kmt2c_biallelic_icgc560.csv` |
-| 10 | `10_biallelic_tcga.py` | GDC, ~1.5 GB | 2-4 h | `kmt2c_biallelic_tcga.csv` |
-| 11 | `11_figures.py` | stages 3,4,6,7,9,10 | ~2 min | the eight figures |
-| 12 | `12_report_tables.py` | result CSVs | seconds | `report_tables.md` |
-
-Run `python fetch_public_data.py` once before stage 7 (Repli-seq bigWig + GRCh37 GTF, 52 MB).
-
----
-
-## What was verified, and what was not
-
-Checked honestly, because "it compiles" is not "it runs":
-
-* **Executed end to end during packaging, output diffed against the saved result:**
-  `01_gene_model.py` — regenerates the 44,208-site table **byte-identical** to the shipped one
-  (32,250 missense / 9,942 synonymous / 2,008 nonsense / 8 stop-loss);
-  `12_report_tables.py` — regenerates `normalisation_comparison.csv` **byte-identical**.
-* **Executed during packaging:** `05_sv_panels.py` — observed counts reproduced exactly, but the
-  expectation did not, and this changed four published numbers. Read `VERIFICATION.md` before
-  using the MSK SV estimates.
-* **Byte-compiled and statically checked for undefined names, but not executed:** stages 2, 3, 4,
-  7, 8, 10, 11. Stages 2 and 10 were not run because they re-download 820 MB and 1.5 GB from the
-  GDC; 3, 4, 8 and 11 depend on their output.
-* **Cannot be verified here at all:** stages 6, 6b and 9/9a read the ICGC-560, SCAN-B and
-  Battenberg files from a private Google Drive folder that this packaging environment cannot see.
-  The code is the code that produced the published numbers, but it has not been re-executed.
-
-## Checks
-
-```bash
-python check_wiring.py              # every cross-stage object is produced before it is used
-python check_freshness.py           # no figure is older than the table it is drawn from
-python tests/test_guards.py         # the fetch-completeness guard, incl. the 355/505 regression
-python tests/test_biallelic_counts.py   # the 41 vs 39 two-hit counts reconcile
-```
-
-All four pass on the shipped tree and need no data beyond `data/`. Run `check_freshness.py`
-after any rerun that changes a result table - it catches the case where a number is corrected
-in a CSV but a figure still shows the old value.
-
-## Known gaps
-
-1. **GTEx.** The expression covariate in the SV null came from a GTEx API client that is not part
-   of this project. The data it returned is shipped as `data/gtex_breast_top5k.json` (top 5,000
-   genes by median TPM in breast), re-fetched with the same query during packaging. There is no
-   code here that regenerates it.
-2. **No literature was retrieved** at any point in this analysis. Section 5 of the report says so
-   explicitly. An earlier draft carried a citation and a published frequency that traced to no
-   source; both were removed.
-3. **The synonymous anomaly is unresolved.** In both WGS cohorts the *KMT2C* coding synonymous rate
-   runs about 3x its own intronic rate, which is why the dN/dS and rate-model estimates disagree
-   for missense. Caveat 2 of the report lists what was ruled out. The nonsense-versus-missense
-   ratio, which needs no synonymous denominator, is the statistic to trust at this locus.
-4. **Splice sites are counted but not modelled** — 32 pan-cancer and 4 breast splice-site mutations
-   have no expectation term.
-5. **Stage 11 needs almost everything.** The figures draw on state from stages 3, 4, 6, 7, 9 and
-   10, so there is no shortcut to regenerating them from the shipped CSVs alone.
+* Gene model: the **MANE Select** transcript (v1.5). CDS includes the stop codon.
+* Coding SNV classes, from the codon change: synonymous, missense, nonsense (to a stop),
+  stop-lost (not used). A change at the start codon counts as missense.
+* **Frameshift**: an indel whose first affected base (VCF `POS+1`) lies in the CDS and whose
+  length is not a multiple of 3. In-frame indels, splice-site and stop-lost mutations are not
+  analysed.
+* **Introns**: the transcript span minus every MANE Select exon (of any gene) ±10 bp.
+* Mutations: Mutect2 **PASS** calls with a single ALT allele from the GDC TCGA WGS
+  pipeline (GRCh38). All tumours are used, including hypermutated ones.
 
 ## Layout
 
 ```
-config.py              paths, KMT2C coordinates, API endpoints   <- edit this
-fetch_public_data.py   Repli-seq bigWig and GRCh37 GTF
-requirements.txt
-kmt2c_selection_report.md   the write-up
-session_execution_log.md    all 200 cells as actually run, verbatim
-VERIFICATION.md        what was re-executed during packaging and what came out
-src/                   01-12 plus 06b (R), 09a (shell), _helpers.py, figstyle.py
-data/                  shipped inputs and results; see data/MANIFEST.md for provenance + sha256
-figures/               the report's images (also copied to data/reference_figures/)
-work/  results/    outputs (work/ ships with the stage 1 and 5 outputs from the
-                       packaging verification runs, so those two stages need not be rerun)
+config.py                  every path and setting (each path can be overridden by an env variable)
+selection/                 the code that is tested
+  genetics.py              codon table, reverse complement, the 96 channels, SNV consequence
+  genes.py                 MANE gene models, CDS, introns, mutational opportunities
+  vcf.py                   reading tabix-indexed VCFs (and splitting GDC VCFs)
+  annotate.py              labelling observed mutations within a gene
+  models.py                the two models  <- the core, read this first
+  estimate.py              per-cohort background + both models for every gene
+scripts/                   the pipeline, run in order
+tests/                     pytest suite (see "Tests")
+reference/                 inputs: MANE GTF, IMPACT panel, GRCh38 FASTA, tcga_samples.tsv
+work/  results/            outputs (not in git)
 ```
+
+## Reproducing the analysis
+
+### 0. Environment and resources
+
+The code lives in this repository (branch `simple-workflow`); the virtual environment lives
+outside it, in `~/park_dglodzik/envs/kmt2c_selection`. Create it once:
+
+```bash
+module load python/3.13.1                       # O2; any Python >= 3.11 works
+python -m venv ~/park_dglodzik/envs/kmt2c_selection
+~/park_dglodzik/envs/kmt2c_selection/bin/pip install -r requirements.txt
+```
+
+and activate it in every new shell before running anything below:
+
+```bash
+source ~/park_dglodzik/envs/kmt2c_selection/bin/activate
+cd ~/park_dglodzik/repos/selection_profiler
+bash scripts/00_download_resources.sh           # MANE GTF, IMPACT panel, GDC GRCh38 reference
+```
+
+`00_download_resources.sh` downloads each file only if it is missing and checks every file's
+checksum (sha256, or md5 as published by the GDC). On O2 the GRCh38 FASTA does not need
+downloading: `reference/GRCh38.d1.vd1.fa(.fai)` can be symlinked to
+`/n/data1/hms/dbmi/park/dglodzik/TCGA/reference/`.
+
+### 1–5. The pipeline
+
+**On O2, in one command** (submits chained SLURM jobs: tests + step 02, the step-03 array,
+then steps 04–05; each starts only if the previous one succeeded):
+
+```bash
+bash scripts/run_all_o2.sh                      # PARTITION=priopark bash ... for another partition
+squeue --me                                     # progress; logs in work/logs/
+```
+
+Or step by step:
+
+```bash
+python scripts/01_make_sample_table.py    # Chromoscope config -> reference/tcga_samples.tsv
+python scripts/02_build_gene_models.py    # -> work/genes.tsv, coding_sites, introns, opportunities
+mkdir -p work/logs && sbatch scripts/03_extract_mutations.sbatch   # 50-task SLURM array
+#   (or, without SLURM:  N_PROCESSES=8 python scripts/03_extract_mutations.py)
+python scripts/04_estimate_selection.py   # -> results/selection_all_genes.tsv
+python scripts/05_figure.py               # -> results/figure_selection.png/.pdf, summary_by_gene.tsv
+```
+
+| step | reads | writes |
+|---|---|---|
+| 01 | `Chromoscope_portable.json` | `reference/tcga_samples.tsv`: 8,475 tumours (915 breast, 7,560 other) |
+| 02 | MANE GTF, FASTA, IMPACT list | per-gene CDS sites, introns and opportunities (`work/`) |
+| 03 | the 16,950 tumour VCFs | mutations within the genes' transcript spans (`work/mutations/`) |
+| 04 | all of the above | `work/labelled_mutations.tsv.gz` (every counted mutation), `results/selection_all_genes.tsv` |
+| 05 | results table | the figure and a wide one-row-per-gene table |
+
+`reference/tcga_samples.tsv` is kept in git, so steps 02–05 can be run without the Chromoscope
+config. The TCGA data are read from `TCGA_ROOT` (default:
+`/n/data1/bidmc/path/glodzik/lab/Chromoscope_TCGA_PORTABLE`).
+
+### Re-creating the TCGA data from the GDC
+
+The VCFs are **controlled access** (dbGaP phs000178). With an authorised GDC token and
+[`gdc-client`](https://gdc.cancer.gov/access-data/gdc-data-transfer-tool) on your PATH:
+
+```bash
+bash scripts/00_download_resources.sh --tcga /path/to/gdc-user-token.txt
+export TCGA_ROOT=$PWD/tcga_vcfs
+```
+
+This downloads the original Mutect2 VCF of each tumour (GDC file UUIDs from
+`reference/tcga_samples.tsv`) and splits it into PASS SNVs and PASS indels, in the same layout
+as the Chromoscope bundle. *This path has not been run end-to-end; `split_vcf` is unit-tested
+on a synthetic VCF only.*
+
+## Output
+
+`results/selection_all_genes.tsv`, one row per gene × cohort × model × class:
+
+| column | meaning |
+|---|---|
+| `observed` | mutations of this class in this gene and cohort |
+| `expected` | neutral expectation, scaled to the gene's own reference rate |
+| `ratio`, `ci_low`, `ci_high` | observed/expected with 95% CI |
+| `p_value`, `q_value` | test of ratio = 1; BH-adjusted across genes |
+| `reference`, `observed_reference` | which mutations calibrated the gene's rate, and how many |
+
+`results/figure_selection.png`: **A** — KMT2C, by class, cohort and model, annotated with the
+ratio and observed/expected counts. **B** — every gene as a grey dot, KMT2C and TTN highlighted.
+
+## Tests
+
+```bash
+python -m pytest -q tests                  # about 30 s
+```
+
+| file | what it checks |
+|---|---|
+| `test_models.py` | **the two models.** A hand-calculated example for every model × class; the CI against SciPy's exact binomial interval; edge cases (zero counts); ratios unchanged when all rates are scaled; **simulations**: neutral genes give median ratio ≈ 1 and ≥ 93% CI coverage at any gene mutation rate; selection injected into one class (×1.5 missense, ×4 nonsense, ×3 frameshift) is recovered by both models while other classes stay at 1; and a coding-only rate increase fools the intron model but not dN/dS. |
+| `test_estimate.py` | the whole background + model step on a tiny labelled table, by hand; q-values |
+| `test_genes.py` | gene models on a 96-bp synthetic gene on both strands: CDS, the 36 coding sites classified by hand (23 missense, 3 nonsense, 3 synonymous, 7 stop-lost), channels, introns, GTF parsing |
+| `test_annotate.py` | labelling of coding SNVs, frameshift/in-frame indels, intronic mutations |
+| `test_genetics.py` | codon table, channels and their strand symmetry, SNV consequences |
+| `test_vcf.py` | PASS / multi-allelic filtering, region queries, splitting a GDC VCF |
+| `test_real_kmt2c.py` | **the real KMT2C** from MANE + GRCh38: 14,736-bp CDS, 4,911 aa, and the possible coding SNVs, 32,250 missense / 9,942 synonymous / 2,008 nonsense / 8 stop-lost, exactly the counts of the earlier, independent GRCh37 analysis. Skipped if the reference is absent. |
+
+The tests were checked for sensitivity by planting bugs in `models.py` (swapping a reference
+set; inverting the CI transformation) and confirming that the suite fails.
+
+## Caveats
+
+1. **Intronic rate ≠ coding rate.** Exons can mutate at a different rate from introns
+   (transcription-coupled repair, nucleosome positioning, GC content, read mappability). The
+   intron model reads any such difference as selection. In the earlier analysis of breast WGS,
+   KMT2C's synonymous rate was ~3× its intronic rate, so for KMT2C missense the two models are
+   expected to disagree; compare them.
+2. **dN/dS frameshift** scales the cohort's intronic indel rate by the gene's
+   synonymous-SNV rate, so it assumes that the gene's indel:SNV rate ratio equals the
+   cohort's. The intron-model frameshift needs no such assumption.
+3. **Pooled cohorts.** Rates are pooled over tumours, so hypermutated tumours (POLE, MSI)
+   contribute most mutations to "other cancers", and their spectrum dominates its expectation.
+   This is exact for the expected counts (they are sums over tumours) but means the "other"
+   estimate is mutation-weighted, not tumour-weighted.
+4. Exons of non-MANE isoforms count as intronic; overlapping genes share mutations.
+5. IMPACT genes without a MANE Select transcript, or whose CDS does not translate cleanly, are
+   skipped; `02_build_gene_models.py` prints which.

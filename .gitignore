@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+.pytest_cache/
+work/
+results/
+tcga_vcfs/
+tcga_vcfs_manifest.tsv
+reference/GRCh38.d1.vd1.fa*
+reference/MANE.*.gtf.gz
