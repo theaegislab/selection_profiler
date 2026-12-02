@@ -119,11 +119,18 @@ downloading: `reference/GRCh38.d1.vd1.fa(.fai)` can be symlinked to
 then steps 04–05; each starts only if the previous one succeeded):
 
 ```bash
-bash scripts/run_all_o2.sh                      # PARTITION=priopark bash ... for another partition
+bash scripts/run_all_o2.sh                      # partition priopark, account park_contrib
+#   (override with PARTITION=... ACCOUNT=... bash scripts/run_all_o2.sh)
 squeue --me                                     # progress; logs in work/logs/
 ```
 
-Or step by step:
+Or step by step, in an interactive session:
+
+```bash
+srun --pty -A park_contrib -p priopark -c 4 --mem=16G -t 4:00:00 bash
+```
+
+then:
 
 ```bash
 python scripts/01_make_sample_table.py    # Chromoscope config -> reference/tcga_samples.tsv

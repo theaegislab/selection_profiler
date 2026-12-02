@@ -9,7 +9,7 @@
 # environment activated (see README, step 0):
 #   source /n/data1/hms/dbmi/park/dglodzik/envs/kmt2c_selection/bin/activate
 #   bash scripts/run_all_o2.sh
-#   PARTITION=priopark bash scripts/run_all_o2.sh     # another partition (default: short)
+#   PARTITION=short ACCOUNT=park bash scripts/run_all_o2.sh   # override (defaults: priopark, park_contrib)
 #
 # Step 01 (the sample table) is not rerun: reference/tcga_samples.tsv is in the repository.
 # Logs: work/logs/. Each job's peak memory is in its log (from /usr/bin/time -v,
@@ -17,7 +17,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 REPO=$PWD
-PARTITION=${PARTITION:-short}
+PARTITION=${PARTITION:-priopark}
+ACCOUNT=${ACCOUNT:-park_contrib}
 PY=$(command -v python)            # the activated environment's Python
 export PYTHON=$PY                  # passed on to the jobs (sbatch exports the environment)
 mkdir -p work/logs
@@ -28,7 +29,7 @@ mkdir -p work/logs
     { echo "$PY lacks the dependencies: activate the virtual environment (README, step 0)" >&2; exit 1; }
 [[ -f reference/tcga_samples.tsv ]] || { echo "run scripts/01_make_sample_table.py first" >&2; exit 1; }
 
-common=(--parsable -p "$PARTITION" --chdir "$REPO")
+common=(--parsable -A "$ACCOUNT" -p "$PARTITION" --chdir "$REPO")
 
 job1=$(sbatch "${common[@]}" -J kmt2c_genes -c 1 --mem=8G -t 2:00:00 \
     -o work/logs/02_gene_models.log \
@@ -40,7 +41,7 @@ job3=$(sbatch "${common[@]}" --dependency=afterok:$job2 -J kmt2c_select -c 1 --m
     -o work/logs/04_05_selection.log \
     --wrap "set -e; /usr/bin/time -v $PY scripts/04_estimate_selection.py && $PY scripts/05_figure.py")
 
-echo "submitted on partition $PARTITION:"
+echo "submitted to partition $PARTITION, account $ACCOUNT:"
 echo "  $job1  tests + gene models       -> work/logs/02_gene_models.log"
 echo "  $job2  mutation extraction (x50) -> work/logs/extract_<task>.log"
 echo "  $job3  selection + figure        -> work/logs/04_05_selection.log"
