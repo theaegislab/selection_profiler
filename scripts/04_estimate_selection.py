@@ -5,7 +5,8 @@ Writes:
   work/labelled_mutations.tsv.gz      every counted mutation, with gene and label (for checking)
   results/selection_all_genes.tsv     gene, cohort, model, class, observed, expected, ratio,
                                       ci_low, ci_high, p_value, reference, observed_reference
-  results/cohorts.tsv                 number of tumours per cohort
+  results/cohorts.tsv                 number of tumours per cohort (after exclusion)
+  results/excluded_hypermutated.tsv   tumours above config.MAX_MUTATIONS_PER_MB
 """
 import glob
 import sys
@@ -17,8 +18,9 @@ import pysam
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import config
 from selection.annotate import label_mutations
-from selection.estimate import estimate_all
+from selection.estimate import estimate_all, hypermutated
 from selection.genetics import channel
+from selection.vcf import merge_regions
 
 
 def load_mutations():
@@ -39,6 +41,20 @@ def main():
     opportunities = pd.read_csv(config.WORK / "opportunities.tsv", sep="\t")
     muts, samples = load_mutations()
     print(f"{len(muts)} mutations in {muts['sample'].nunique()} of {len(samples)} tumours")
+
+    # exclude hypermutated tumours (burden measured over the gene spans step 3 extracted)
+    span_bp = sum(e - s + 1 for _, s, e in
+                  merge_regions(zip(genes.chrom, genes.start - 1, genes.end)))
+    hyper = hypermutated(muts, span_bp, config.MAX_MUTATIONS_PER_MB)
+    hyper = hyper.merge(samples[["sample", "project", "cohort"]], on="sample")
+    config.RESULTS.mkdir(exist_ok=True)
+    hyper.to_csv(config.RESULTS / "excluded_hypermutated.tsv", sep="\t", index=False)
+    print(f"excluded {len(hyper)} hypermutated tumours (> {config.MAX_MUTATIONS_PER_MB:g} "
+          f"mutations/Mb over {span_bp / 1e6:.1f} Mb), carrying "
+          f"{muts['sample'].isin(hyper['sample']).mean():.0%} of all mutations: "
+          f"{hyper.groupby('cohort').size().to_dict()}")
+    muts = muts[~muts["sample"].isin(hyper["sample"])]
+    samples = samples[~samples["sample"].isin(hyper["sample"])]
 
     labelled = []
     for g in genes.itertuples():
@@ -65,7 +81,6 @@ def main():
     print(labelled.groupby(["cohort", "label"]).size().unstack().to_string())
 
     results = estimate_all(labelled, genes, opportunities)
-    config.RESULTS.mkdir(exist_ok=True)
     results.to_csv(config.RESULTS / "selection_all_genes.tsv", sep="\t", index=False)
     samples.groupby("cohort").size().rename("n_tumours") \
         .to_csv(config.RESULTS / "cohorts.tsv", sep="\t")

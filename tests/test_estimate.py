@@ -57,3 +57,12 @@ def test_q_values_are_bh_adjusted_per_group():
     p = g.p_value.sort_values().to_numpy()
     expected = np.minimum.accumulate((p * len(p) / np.arange(1, len(p) + 1))[::-1])[::-1]
     assert np.allclose(np.sort(g.q_value), np.minimum(expected, 1))
+
+
+def test_hypermutated():
+    # 2 Mb sequenced, cutoff 10/Mb = more than 20 mutations: B (21) out, A (20) in
+    from selection.estimate import hypermutated
+    muts = pd.DataFrame({"sample": ["A"] * 20 + ["B"] * 21})
+    out = hypermutated(muts, span_bp=2_000_000, max_per_mb=10)
+    assert out["sample"].tolist() == ["B"]
+    assert out["per_mb"].tolist() == [10.5]

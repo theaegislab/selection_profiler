@@ -9,6 +9,14 @@ from .models import estimate_background, expected_counts, run_models
 COUNTED = ["synonymous", "missense", "nonsense", "frameshift", "intron_snv", "intron_indel"]
 
 
+def hypermutated(muts, span_bp, max_per_mb):
+    """Samples with more than max_per_mb mutations per Mb over span_bp sequenced bases.
+    Returns a DataFrame (sample, n_mutations, per_mb) of the samples to exclude."""
+    n = muts.groupby("sample").size().rename("n_mutations").reset_index()
+    n["per_mb"] = n.n_mutations / (span_bp / 1e6)
+    return n[n.per_mb > max_per_mb].reset_index(drop=True)
+
+
 def cohort_background(labelled, intron_opp, intron_bp):
     """Neutral rates of one cohort, pooled over the introns of all genes.
     labelled:   that cohort's labelled mutations (columns label, channel, indel_length)

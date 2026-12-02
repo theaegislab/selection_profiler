@@ -63,7 +63,12 @@ All of this is in about 60 lines: `selection/models.py`.
   analysed.
 * **Introns**: the transcript span minus every MANE Select exon (of any gene) ±10 bp.
 * Mutations: Mutect2 **PASS** calls with a single ALT allele from the GDC TCGA WGS
-  pipeline (GRCh38). All tumours are used, including hypermutated ones.
+  pipeline (GRCh38).
+* **Hypermutated tumours are excluded**: more than 10 mutations/Mb (`MAX_MUTATIONS_PER_MB`
+  in `config.py`, or the environment variable of the same name), counted over all extracted
+  mutations in the ~45 Mb of gene spans. This removes MSI and POLE tumours (and others, e.g.
+  UV-heavy melanomas), which carry most indels and distort the indel background. The excluded
+  tumours are listed in `results/excluded_hypermutated.tsv`.
 
 ## Layout
 
@@ -170,6 +175,9 @@ on a synthetic VCF only.*
 
 ## Output
 
+`results/excluded_hypermutated.tsv`: tumours removed as hypermutated, with their burden.
+`results/cohorts.tsv`: tumours analysed per cohort.
+
 `results/selection_all_genes.tsv`, one row per gene × cohort × model × class:
 
 | column | meaning |
@@ -212,10 +220,10 @@ set; inverting the CI transformation) and confirming that the suite fails.
 2. **dN/dS frameshift** scales the cohort's intronic indel rate by the gene's
    synonymous-SNV rate, so it assumes that the gene's indel:SNV rate ratio equals the
    cohort's. The intron-model frameshift needs no such assumption.
-3. **Pooled cohorts.** Rates are pooled over tumours, so hypermutated tumours (POLE, MSI)
-   contribute most mutations to "other cancers", and their spectrum dominates its expectation.
-   This is exact for the expected counts (they are sums over tumours) but means the "other"
-   estimate is mutation-weighted, not tumour-weighted.
+3. **Pooled cohorts.** Rates are pooled over tumours, so the most highly mutated tumours
+   below the hypermutation cutoff still contribute most mutations, and their spectrum
+   dominates the expectation. This is exact for the expected counts (they are sums over
+   tumours) but means each estimate is mutation-weighted, not tumour-weighted.
 4. Exons of non-MANE isoforms count as intronic; overlapping genes share mutations.
 5. IMPACT genes without a MANE Select transcript, or whose CDS does not translate cleanly, are
    skipped; `02_build_gene_models.py` prints which.
