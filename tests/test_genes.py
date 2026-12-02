@@ -103,6 +103,10 @@ def test_read_mane_gtf(tmp_path):
         ("chr1", "stop_codon", 351, 353, "+", attrs.format("GENE1", mane)),
         ("chr1", "transcript", 100, 900, "+", attrs.format("GENE1", other)),   # ignored
         ("chr1", "exon", 800, 900, "+", attrs.format("GENE1", other)),         # ignored
+        # the same gene again on a patch contig: must not overwrite the chr1 entry
+        ("chr1_KN538364v1_fix", "transcript", 10, 90, "+", attrs.format("GENE1", mane)),
+        ("chr1_KN538364v1_fix", "exon", 10, 90, "+", attrs.format("GENE1", mane)),
+        ("chr1_KN538364v1_fix", "CDS", 20, 40, "+", attrs.format("GENE1", mane)),
     ]
     gtf = tmp_path / "x.gtf"
     gtf.write_text("".join(f"{c}\tsrc\t{f}\t{s}\t{e}\t.\t{st}\t.\t{a}\n"

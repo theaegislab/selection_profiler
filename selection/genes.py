@@ -20,13 +20,15 @@ from .genetics import COMP, channel, snv_class, translate
 
 EXON_FLANK = 10          # bp either side of an exon excluded from introns (splice sites)
 CLASSES = ["synonymous", "missense", "nonsense"]
+PRIMARY_CHROM = re.compile(r"^chr([0-9]+|X|Y)$")   # MANE also places some genes on alt/fix patches
 
 
 def read_mane_gtf(path):
     """Read the MANE GTF. Returns
     transcripts: {gene_name: {"chrom", "strand", "start", "end", "cds": [(s, e), ...]}}
     exons:       {chrom: [(s, e), ...]}  every MANE Select exon, used to mask introns.
-    Only MANE_Select transcripts are used (not MANE Plus Clinical)."""
+    Only MANE_Select transcripts on chr1-22, X, Y are used (not MANE Plus Clinical,
+    not the copies on alt/fix patch contigs, which would overwrite the primary entry)."""
     transcripts, exons = {}, {}
     opener = gzip.open if str(path).endswith(".gz") else open
     with opener(path, "rt") as fh:
@@ -34,7 +36,7 @@ def read_mane_gtf(path):
             if line.startswith("#"):
                 continue
             chrom, _, feature, start, end, _, strand, _, attrs = line.rstrip("\n").split("\t")
-            if 'tag "MANE_Select"' not in attrs:
+            if 'tag "MANE_Select"' not in attrs or not PRIMARY_CHROM.match(chrom):
                 continue
             start, end = int(start), int(end)
             name = re.search(r'gene_name "([^"]+)"', attrs).group(1)
