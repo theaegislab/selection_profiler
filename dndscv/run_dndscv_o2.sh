@@ -4,7 +4,7 @@
 #   job 1  step 1: coding regions from dndscv's GRCh38 RefCDS          1 core, 4 GB
 #   job 2  worker: extract coding mutations, 10-task array              4 cores, 4 GB each
 #   job 3  step 2: dndscv, one array task per cohort (breast, other)    1 core, 32 GB each
-#   job 4  step 3: comparison with the main workflow (table + figure)    1 core, 4 GB
+#   job 4  steps 3-4: comparison with the main workflow; dndscv-only figure   1 core, 4 GB
 #
 #   bash dndscv/run_dndscv_o2.sh
 #   PARTITION=short ACCOUNT=park bash dndscv/run_dndscv_o2.sh   # override (defaults: priopark, park_contrib)
@@ -50,11 +50,11 @@ job3=$(sbatch "${common[@]}" "${dep[@]}" -J dndscv_run -c 1 --mem=32G -t 8:00:00
 
 job4=$(sbatch "${common[@]}" --dependency=afterok:$job3 -J dndscv_compare -c 1 --mem=4G -t 0:30:00 \
     -o dndscv/work/logs/03_compare.log \
-    --wrap "set -e; $env_cmd; $PYTHON dndscv/03_compare.py")
+    --wrap "set -e; $env_cmd; $PYTHON dndscv/03_compare.py && $PYTHON dndscv/04_dndscv_figure.py")
 
 echo "submitted to partition $PARTITION, account $ACCOUNT:"
 echo "  $job1  coding regions            -> dndscv/work/logs/01_coding_regions.log"
 echo "  $job2  mutation extraction (x10) -> dndscv/work/logs/extract_<task>.log"
 echo "  $job3  dndscv (breast, other)    -> dndscv/work/logs/02_dndscv_{0,1}.log"
-echo "  $job4  comparison + figure      -> dndscv/work/logs/03_compare.log"
+echo "  $job4  comparison + figures     -> dndscv/work/logs/03_compare.log"
 echo "results will be in $REPO/dndscv/results/"
