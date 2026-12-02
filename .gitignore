@@ -7,3 +7,6 @@ tcga_vcfs/
 tcga_vcfs_manifest.tsv
 reference/GRCh38.d1.vd1.fa*
 reference/MANE.*.gtf.gz
+dndscv/work/
+dndscv/results/
+dndscv/logs_setup/

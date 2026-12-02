@@ -12,6 +12,10 @@ Structural variants are not considered.
 *This is the simplified workflow (branch `simple-workflow`). The original, more extensive
 analysis (six cohorts, structural variants, biallelic events) is on branch `main`.*
 
+*For comparison, the same data are also analysed with **dndscv** (Martincorena et al. 2017):
+see [`dndscv/README.md`](dndscv/README.md). That analysis has its own R library, worker and
+outputs.*
+
 ## The two models
 
 Both report the same quantity for a mutation class X (missense, nonsense or frameshift) in one
