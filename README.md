@@ -46,7 +46,8 @@ Why run-length classes: indel rates rise steeply with run length (slippage), and
 contain many more long runs than coding sequence. In this data, runs ≥ 8 bp are 0.1% of
 intronic runs (≈ 0 in CDS) but carry 25–39% of intronic indels, and their indel rate is ~460×
 that of an ordinary base. A single rate per bp overestimated coding indels 1.4–1.8×
-(TTN, the neutral control, came out at a frameshift ratio of ~0.2).
+(TTN, the neutral control, came out at a frameshift ratio of ~0.2). With run-length classes
+the median frameshift ratio across panel genes is ~1 (see Caveats for TTN).
 Dividing by the reference cancels the gene's own overall mutation rate, so only *relative*
 rates matter. **ratio = 1: neutral; > 1: positive selection; < 1: negative selection.**
 
@@ -199,6 +200,9 @@ on a synthetic VCF only.*
 
 `results/figure_selection.png`: **A** — KMT2C, by class, cohort and model, annotated with the
 ratio and observed/expected counts. **B** — every gene as a grey dot, KMT2C and TTN highlighted.
+**dN/dS frameshift is not shown in the figure** (it is still in the tables): it scales the
+cohort's intronic indel rate by the gene's synonymous SNV rate, i.e. it assumes every gene's
+indel:SNV rate ratio equals the cohort's, which we consider too strong an assumption.
 
 ## Tests
 
@@ -237,5 +241,12 @@ set; inverting the CI transformation) and confirming that the suite fails.
    dominates the expectation. This is exact for the expected counts (they are sums over
    tumours) but means each estimate is mutation-weighted, not tumour-weighted.
 4. Exons of non-MANE isoforms count as intronic; overlapping genes share mutations.
-5. IMPACT genes without a MANE Select transcript, or whose CDS does not translate cleanly, are
+5. IMPACT genes without a MANE Select transcript (STK19; RYBP, whose MANE transcript is only on
+   a GRCh38 fix patch), or whose CDS does not translate cleanly, are
    skipped; `02_build_gene_models.py` prints which.
+6. **TTN is a neutral control for SNVs, not for frameshifts.** Its missense and nonsense
+   ratios are ~1, but its coding frameshifts are ~0.45× expected (other cancers), all of the
+   deficit in indels outside homopolymers (runs of 1–3 bp), while its intronic indels match
+   the cohort background. A likely cause is lower indel-calling sensitivity in TTN's
+   near-identical tandem-repeat exons (not verified). Use the panel-wide distribution
+   (median ~1) as the frameshift reference instead.

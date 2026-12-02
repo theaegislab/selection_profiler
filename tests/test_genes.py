@@ -40,7 +40,8 @@ def test_cds_sequence(make):
 def test_check_cds_rejects_broken_cds():
     assert not G.check_cds("ATGTAATGGTAA")   # internal stop
     assert not G.check_cds("ATGAAATGG")      # no stop
-    assert not G.check_cds("CTGAAATAA")      # no ATG
+    assert not G.check_cds("ATGAAATAAG")     # not a whole number of codons
+    assert G.check_cds("CTGAAATAA")          # non-AUG start (MANE: MYC, VEGFA, WT1)
 
 
 @pytest.mark.parametrize("make", [plus, minus])

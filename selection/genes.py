@@ -72,10 +72,11 @@ def cds_sequence(tx, genome):
 
 
 def check_cds(seq):
-    """A usable CDS starts with ATG, is a whole number of codons, and has exactly one stop,
-    at the end."""
+    """A usable CDS is a whole number of codons and has exactly one stop, at the end.
+    The start codon is not required to be ATG: MANE uses non-AUG (CUG) starts for e.g. MYC,
+    VEGFA and WT1. A change at the start codon is classed like any other codon change."""
     protein = translate(seq)
-    return (len(seq) % 3 == 0 and seq[:3] == "ATG"
+    return (len(seq) % 3 == 0 and len(seq) >= 6
             and protein.endswith("*") and "*" not in protein[:-1])
 
 

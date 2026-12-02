@@ -5,6 +5,10 @@
   B  All IMPACT-468 genes and TTN: the same ratio for every gene (grey dots), with KMT2C and
      TTN highlighted. One panel per model x class; within a panel, breast vs other.
 
+dN/dS frameshift is NOT shown (it stays in the results table): it scales an intronic indel
+rate by the gene's synonymous SNV rate, i.e. assumes every gene's indel:SNV rate ratio is
+the cohort's, an assumption we consider too strong.
+
 Writes results/figure_selection.png and .pdf, and results/summary_by_gene.tsv.
 Usage: python scripts/05_figure.py [results_table]   (default results/selection_all_genes.tsv)
 """
@@ -27,6 +31,7 @@ MODELS = ["dNdS", "intron"]
 MODEL_LABEL = {"dNdS": "dN/dS model", "intron": "intron model"}
 MARKER = {"dNdS": "o", "intron": "s"}
 CLASSES = ["missense", "nonsense", "frameshift"]
+NOT_SHOWN = {("dNdS", "frameshift")}                       # see module docstring
 LIMITS = (0.1, 100)                                        # y range of panel B
 LIMITS_A = (0.25, 25)                                      # x range of panel A
 GREY, INK, INK2 = "#b5b5b5", "#191919", "#666666"
@@ -36,10 +41,26 @@ def clip(x, limits=LIMITS):
     return np.clip(x, limits[0] * 1.05, limits[1] / 1.05)
 
 
+def dodge(ys, gap=0.13):
+    """Label positions on a log axis: keep labels >= gap decades apart, pushing lower ones
+    down (and back up if pushed below the axis). Returns positions in the input order."""
+    order = np.argsort(ys)[::-1]
+    out = np.array(ys, float)
+    prev = None
+    for i in order:
+        if prev is not None:
+            out[i] = min(out[i], prev / 10 ** gap)
+        prev = out[i]
+    low = LIMITS[0] * 1.3
+    if len(out) and out.min() < low:                   # shift the stack back inside
+        out *= low / out.min()
+    return out
+
+
 def panel_a(ax, res, cohort_n):
     """Forest plot for the focus gene."""
     k = res[res.gene == config.FOCUS_GENE].set_index(["cohort", "model", "class"])
-    rows = [(c, m) for c in CLASSES for m in MODELS]
+    rows = [(c, m) for c in CLASSES for m in MODELS if (m, c) not in NOT_SHOWN]
     for i, (cls, model) in enumerate(rows):
         for j, cohort in enumerate(COHORTS):
             r = k.loc[cohort, model, cls]
@@ -80,25 +101,21 @@ def panel_b(ax, res, model, cls, rng):
         bg = s[~s.gene.isin(highlight)]
         ax.scatter(j + rng.uniform(-0.18, 0.18, len(bg)), clip(bg.ratio), s=6, color=GREY,
                    lw=0, zorder=1)
-        top = bg.nsmallest(2, "p_value")          # the two most significant genes
-        for _, r in top.iterrows():
-            ax.text(j + 0.22, clip(r.ratio), r.gene, fontsize=6.5, color=INK2, va="center")
-        for gene in highlight:
-            r = s[s.gene == gene]
-            if len(r):
-                is_focus = gene == config.FOCUS_GENE
-                filled = is_focus and model == "dNdS"          # same convention as panel A
-                ax.scatter(j, clip(r.ratio.iloc[0]), s=40, zorder=3, marker=MARKER[model],
-                           color=COLOR[cohort] if filled else "white",
-                           edgecolor=COLOR[cohort] if is_focus else INK, lw=1.5)
-                if cohort == "breast":                         # label once, left of the strip
-                    y = clip(r.ratio.iloc[0])
-                    focus_y = clip(s.loc[s.gene == config.FOCUS_GENE, "ratio"].iloc[0]) \
-                        if (s.gene == config.FOCUS_GENE).any() else np.nan
-                    if not is_focus and abs(np.log10(y / focus_y)) < 0.12:
-                        y = y / 1.6                            # keep clear of the KMT2C label
-                    ax.text(j - 0.24, y, gene, fontsize=7, ha="right",
-                            va="center", color=INK, fontweight="bold" if is_focus else "normal")
+        top = bg.nsmallest(2, "p_value")          # the two most significant genes, right
+        for name, y in zip(top.gene, dodge(clip(top.ratio.to_numpy()))):
+            ax.text(j + 0.22, y, name, fontsize=6.5, color=INK2, va="center")
+        shown = [g for g in highlight if (s.gene == g).any()]
+        ys = {g: clip(s.loc[s.gene == g, "ratio"].iloc[0]) for g in shown}
+        for gene in shown:
+            is_focus = gene == config.FOCUS_GENE
+            filled = is_focus and model == "dNdS"              # same convention as panel A
+            ax.scatter(j, ys[gene], s=40, zorder=3, marker=MARKER[model],
+                       color=COLOR[cohort] if filled else "white",
+                       edgecolor=COLOR[cohort] if is_focus else INK, lw=1.5)
+        if cohort == "breast":                                 # label once, left of the strip
+            for gene, y in zip(shown, dodge([ys[g] for g in shown], gap=0.16)):
+                ax.text(j - 0.24, y, gene, fontsize=7, ha="right", va="center", color=INK,
+                        fontweight="bold" if gene == config.FOCUS_GENE else "normal")
     ax.axhline(1, color=INK2, lw=1, ls="--", zorder=0)
     ax.set_yscale("log")
     ax.set_ylim(*LIMITS)
@@ -134,6 +151,15 @@ def main():
     rng = np.random.default_rng(0)
     for i, model in enumerate(MODELS):
         for j, cls in enumerate(CLASSES):
+            if (model, cls) in NOT_SHOWN:
+                ax = fig.add_subplot(grid[i, 2 + j])
+                ax.axis("off")
+                ax.set_title(cls, fontsize=9)
+                ax.text(0.5, 0.5, "dN/dS not shown\nfor frameshifts:\nassumes the gene's\n"
+                        "indel:SNV rate ratio\nequals the cohort's",
+                        transform=ax.transAxes, ha="center", va="center", fontsize=7.5,
+                        color=INK2)
+                continue
             ax = fig.add_subplot(grid[i, 2 + j])
             panel_b(ax, res, model, cls, rng)
             if j == 0:
