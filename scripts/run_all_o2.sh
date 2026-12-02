@@ -22,6 +22,8 @@ PY=$(command -v python)            # the activated environment's Python
 export PYTHON=$PY                  # passed on to the jobs (sbatch exports the environment)
 mkdir -p work/logs
 
+"$PY" -c "import sys; assert sys.version_info >= (3, 11)" 2>/dev/null ||
+    { echo "$PY is Python $("$PY" -V 2>&1): need >= 3.11, activate the environment (README, step 0)" >&2; exit 1; }
 "$PY" -c "import pysam, scipy, matplotlib" 2>/dev/null ||
     { echo "$PY lacks the dependencies: activate the virtual environment (README, step 0)" >&2; exit 1; }
 [[ -f reference/tcga_samples.tsv ]] || { echo "run scripts/01_make_sample_table.py first" >&2; exit 1; }

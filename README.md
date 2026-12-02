@@ -91,11 +91,16 @@ outside it, in `/n/data1/hms/dbmi/park/dglodzik/envs/kmt2c_selection`. Create it
 
 ```bash
 module load python/3.13.1                       # O2; any Python >= 3.11 works
-python -m venv /n/data1/hms/dbmi/park/dglodzik/envs/kmt2c_selection
+python3 --version                               # must say 3.13 (not the system 3.9)
+python3 -m venv /n/data1/hms/dbmi/park/dglodzik/envs/kmt2c_selection
 /n/data1/hms/dbmi/park/dglodzik/envs/kmt2c_selection/bin/pip install -r requirements.txt
 ```
 
-and activate it in every new shell before running anything below:
+Use `python3`, not `python`: the O2 module provides only `python3`, and `python` is the system
+Python 3.9, which the pinned packages do not support. Once the environment is activated,
+`python` points to its 3.13 interpreter.
+
+Activate it in every new shell before running anything below:
 
 ```bash
 source /n/data1/hms/dbmi/park/dglodzik/envs/kmt2c_selection/bin/activate
