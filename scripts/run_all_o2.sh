@@ -7,7 +7,7 @@
 #
 # Usage, from anywhere (on a login node is fine; it only submits), with the virtual
 # environment activated (see README, step 0):
-#   source ~/park_dglodzik/envs/kmt2c_selection/bin/activate
+#   source /n/data1/hms/dbmi/park/dglodzik/envs/kmt2c_selection/bin/activate
 #   bash scripts/run_all_o2.sh
 #   PARTITION=priopark bash scripts/run_all_o2.sh     # another partition (default: short)
 #

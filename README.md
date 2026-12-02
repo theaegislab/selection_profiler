@@ -87,19 +87,19 @@ work/  results/            outputs (not in git)
 ### 0. Environment and resources
 
 The code lives in this repository (branch `simple-workflow`); the virtual environment lives
-outside it, in `~/park_dglodzik/envs/kmt2c_selection`. Create it once:
+outside it, in `/n/data1/hms/dbmi/park/dglodzik/envs/kmt2c_selection`. Create it once:
 
 ```bash
 module load python/3.13.1                       # O2; any Python >= 3.11 works
-python -m venv ~/park_dglodzik/envs/kmt2c_selection
-~/park_dglodzik/envs/kmt2c_selection/bin/pip install -r requirements.txt
+python -m venv /n/data1/hms/dbmi/park/dglodzik/envs/kmt2c_selection
+/n/data1/hms/dbmi/park/dglodzik/envs/kmt2c_selection/bin/pip install -r requirements.txt
 ```
 
 and activate it in every new shell before running anything below:
 
 ```bash
-source ~/park_dglodzik/envs/kmt2c_selection/bin/activate
-cd ~/park_dglodzik/repos/selection_profiler
+source /n/data1/hms/dbmi/park/dglodzik/envs/kmt2c_selection/bin/activate
+cd /n/data1/hms/dbmi/park/dglodzik/repos/selection_profiler
 bash scripts/00_download_resources.sh           # MANE GTF, IMPACT panel, GDC GRCh38 reference
 ```
 
