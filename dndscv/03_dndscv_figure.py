@@ -1,6 +1,6 @@
-"""Step 4. dndscv results on their own: every gene, per class and cohort.
+"""Step 3. dndscv results on their own: every gene, per class and cohort.
 
-  python dndscv/04_dndscv_figure.py
+  python dndscv/03_dndscv_figure.py
 
 One panel per class (missense, nonsense, frameshift: wmis_cv, wnon_cv, wind_cv from
 <cohort>_sel_cv.tsv). In each, one strip per cohort: every gene with at least one mutation of
@@ -24,7 +24,7 @@ from matplotlib.ticker import FixedLocator, FuncFormatter, LogLocator, NullForma
 RES = Path(__file__).resolve().parent / "results"
 COHORTS = ["breast", "other"]
 COHORT_LABEL = {"breast": "breast", "other": "other cancers"}
-COLOR = {"breast": "#257de0", "other": "#f47230"}           # as in the other figures
+COLOR = {"breast": "#257de0", "other": "#f47230"}
 CLASSES = [("missense", "wmis_cv", "n_mis"),
            ("nonsense", "wnon_cv", "n_non"),
            ("frameshift", "wind_cv", "n_ind")]

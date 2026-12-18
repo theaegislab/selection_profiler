@@ -1,7 +1,7 @@
 # Step 2. Run dndscv (Martincorena et al. 2017, Cell) on one cohort: the package defaults for
 # GRCh38 (bundled RefCDS, 192-rate trinucleotide model, hg38 epigenomic covariates, max 3
 # mutations per gene per tumour, max 3000 coding mutations per tumour) with two changes, so that
-# its classes match the main workflow's missense / nonsense / frameshift:
+# its classes are missense / nonsense / frameshift:
 #
 #   1. constrain_wnon_wspl = FALSE: nonsense (wnon) and essential-splice (wspl) ratios are fitted
 #      separately instead of as one shared truncating ratio.
@@ -12,15 +12,15 @@
 #
 #   Rscript dndscv/02_run_dndscv.R breast        (or: other)
 #
-# Tumours are the same as in the main workflow: reference/tcga_samples.tsv minus the hypermutated
-# tumours listed in results/excluded_hypermutated.tsv (main workflow, step 4). Per-gene CIs are
-# computed for the main workflow's genes, work/genes.tsv (its step 2).
+# Tumours: reference/tcga_samples.tsv minus the hypermutated tumours (> 10 mutations/Mb) listed
+# in reference/excluded_hypermutated.tsv. Per-gene CIs are computed for the MSK-IMPACT panel
+# genes (reference/impact468.txt) plus TTN.
 #
 # Writes dndscv/results/<cohort>_*.tsv:
 #   globaldnds   cohort-wide dN/dS (missense, nonsense, splice, truncating, all) with CIs
 #   sel_cv       per-gene dNdScv for every gene (the standard dndscv output table)
 #   geneci       per-gene missense, nonsense and splice dN/dS with 95% profile-likelihood CIs
-#                (dndscv::geneci), for the main workflow's genes (work/genes.tsv)
+#                (dndscv::geneci), for the IMPACT genes + TTN
 #   geneindels   per-gene frameshift ratio wind = observed/expected frameshift indels, with a
 #                95% CI added here (see wind_ci below; dndscv reports none)
 #   excluded     tumours dndscv itself dropped (> 3000 coding mutations)
@@ -34,7 +34,7 @@ out <- function(x, name) write.table(x, file.path(out_dir, sprintf("%s_%s.tsv", 
 
 # --- tumours and mutations ---------------------------------------------------------------
 samples <- read.delim("reference/tcga_samples.tsv")
-hyper <- read.delim("results/excluded_hypermutated.tsv")
+hyper <- read.delim("reference/excluded_hypermutated.tsv")
 keep <- samples$sample[samples$cohort == cohort & !(samples$sample %in% hyper$sample)]
 
 parts <- list.files(file.path("dndscv", "work", "mutations"), "^part_.*\\.tsv\\.gz$", full.names = TRUE)
@@ -59,9 +59,9 @@ out(dout$globaldnds, "globaldnds")
 out(dout$sel_cv, "sel_cv")
 out(data.frame(sample = dout$exclsamples), "excluded")
 
-# --- per-gene CIs for the genes of the main workflow -------------------------------------
-# the genes the main workflow analysed (IMPACT-468 panel + KMT2C + TTN, from its step 2)
-genes <- read.delim("work/genes.tsv")$gene
+# --- per-gene CIs for the IMPACT panel genes (KMT2C among them) + TTN ---------------------
+panel <- grep("^gene_list:", readLines("reference/impact468.txt", warn = FALSE), value = TRUE)
+genes <- c(setdiff(strsplit(trimws(sub("^gene_list:", "", panel)), "\\s+")[[1]], ""), "TTN")
 skipped <- setdiff(genes, dout$genemuts$gene_name)  # named differently in dndscv's GENCODE RefCDS
 cat(sprintf("%d of %d genes found in the RefCDS; not found: %s\n", length(genes) - length(skipped),
             length(genes), paste(skipped, collapse = ", ")))

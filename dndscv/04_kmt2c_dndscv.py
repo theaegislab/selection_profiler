@@ -1,6 +1,6 @@
-"""Step 5. KMT2C under dndscv: observed / expected with 95% CIs, per class and cohort.
+"""Step 4. KMT2C under dndscv: observed / expected with 95% CIs, per class and cohort.
 
-  python dndscv/05_kmt2c_dndscv.py [GENE]        (default KMT2C)
+  python dndscv/04_kmt2c_dndscv.py [GENE]        (default KMT2C)
 
 Ratios and CIs: missense, nonsense, essential splice from dndscv::geneci (profile likelihood);
 frameshift = wind with the likelihood-ratio CI from 02_run_dndscv.R. Observed counts are
