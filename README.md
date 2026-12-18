@@ -1,143 +1,130 @@
-# Selection on *KMT2C* mutations in cancer — standalone analysis
+# Selection on KMT2C mutations in TCGA whole genomes, with dndscv
 
-Estimates what fraction of *KMT2C* missense, nonsense, frameshift, in-frame and structural-variant
-events are under positive selection, pan-cancer and in breast cancer, across six cohorts
-(TCGA pan-cancer, TCGA-BRCA, three MSK panel cohorts, ICGC-560 breast WGS, SCAN-B breast WGS),
-plus a biallelic-inactivation analysis.
+How much stronger, or weaker, is the observed rate of **missense, nonsense and frameshift**
+mutations in *KMT2C* than expected under neutrality? The question is answered with **dndscv**
+(Martincorena et al. 2017, *Cell* 171:1029, [im3sanger/dndscv](https://github.com/im3sanger/dndscv)),
+separately for **breast cancer** (TCGA-BRCA) and **all other cancers** (the other 31 TCGA
+projects); the two sets of tumours do not overlap. Per-gene results are reported for the 469
+genes of the MSK-IMPACT panel, which gives known drivers to compare against, and for **TTN**, a
+similarly large gene that is probably not under selection.
 
-The written-up result is **`kmt2c_selection_report.md`**. Its figures are plain relative links to
-`figures/*.png`, so it renders with images in any Markdown editor, on GitHub, or through pandoc:
+*This is the simplified workflow (branch `simple-workflow`). The original, more extensive
+analysis (six cohorts, structural variants, biallelic events) is on branch `main`. Earlier
+commits of this branch also hold two home-grown models (dN/dS and an intron-based model),
+removed in favour of dndscv; see the history before the commit "Keep only the dndscv analysis".*
 
-```bash
-pandoc kmt2c_selection_report.md -o report.pdf        # or --self-contained -o report.html
-```
+## The method
 
-This README is about rerunning the code.
+dndscv runs genome-wide (all ~19,200 protein-coding genes of its bundled GRCh38 RefCDS,
+GENCODE), on coding exons and essential splice sites only. Expected counts come from 192
+strand-specific trinucleotide rates estimated from synonymous sites of all genes, and each
+gene's rate from a negative binomial regression across all genes on 20 epigenomic covariates,
+combined with the gene's own synonymous count. **ratio = 1: neutral; > 1: positive selection;
+< 1: negative selection.**
 
----
+It runs with the package defaults for GRCh38 (`refdb = "hg38"`, which also selects the
+`hg19_hg38_epigenome_pcawg` covariates; ≤ 3 mutations per gene per tumour; ≤ 3000 coding
+mutations per tumour), with two changes so that its classes are missense / nonsense /
+frameshift:
 
-## What this project is, and what it is not
+1. **`constrain_wnon_wspl = FALSE`.** By default dndscv fits nonsense and essential-splice
+   mutations with one shared "truncating" ratio. Unconstrained, it estimates `wnon` and `wspl`
+   separately. This is a dndscv option, at some cost in power.
+2. **In-frame indels are removed from the input.** dndscv has a single indel class. With only
+   frameshift indels in the input, its indel regression is fitted on frameshift counts, and the
+   per-gene `wind` is a frameshift ratio. This is a change to the input, not a dndscv option.
+   One side effect: dndscv's limit of 3 mutations per gene per tumour no longer counts in-frame
+   indels.
 
-The analysis was originally done interactively, one cell at a time, in a single long-lived Python
-kernel. These scripts are those cells, **verbatim**, regrouped into stages. That has two
-consequences worth knowing before you read the code:
+### Inputs
 
-* It is working code, not refactored code. Variable names are short, cells are not functions, and
-  some stages print more than they save. Nothing has been rewritten to look tidier, because
-  rewriting it would mean the published numbers no longer come from the code you are reading.
-* Where a later cell needed an object an earlier cell had built in memory and never written to
-  disk, packaging had to add an explicit handoff. That is `save_state` / `load_state` in
-  `src/_helpers.py`, and it is the only machinery in this project that did not exist in the
-  original run.
+* Mutations: Mutect2 **PASS** calls with a single ALT allele from the GDC TCGA WGS pipeline
+  (GRCh38), read from `TCGA_ROOT` (default:
+  `/n/data1/bidmc/path/glodzik/lab/Chromoscope_TCGA_PORTABLE`).
+* `reference/tcga_samples.tsv`: 8,475 tumours (915 breast, 7,560 other), with their VCF paths.
+  Made by `dndscv/00_make_sample_table.py` from the Chromoscope configuration; kept in git.
+* `reference/excluded_hypermutated.tsv`: **hypermutated tumours, excluded** (1,180; more than
+  10 mutations/Mb). This removes MSI and POLE tumours (and others, e.g. UV-heavy melanomas),
+  which carry most indels and distort the indel model. The list is fixed: it was computed by
+  the removed home-grown pipeline, as all PASS mutations within the transcript spans of the
+  IMPACT genes + TTN (~45 Mb), divided by that length.
+* `reference/impact468.txt`: the MSK-IMPACT panel (cBioPortal datahub; despite the name it
+  lists 469 genes), for the genes whose per-gene CIs are computed.
 
-A full verbatim transcript of all 200 executed cells, including the attempts that failed, is in
-`session_execution_log.md`.
+## Reproducing
 
----
+### Environments
 
-## Install
-
-```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-pip install --only-binary=:all: bx-python      # bigWig reader; its sdist does not build everywhere
-```
-
-R (>= 4.0) is needed only for `src/06b_rearrangements.R`.
-
-Then edit **`config.py`**: set `LOCAL_DATA_ROOT` to wherever the ICGC-560 / SCAN-B / Battenberg
-call files live. Everything else resolves from there.
-
----
-
-## Run order
-
-Stages write intermediates to `work/`, tables to `results/`, figures to `figures/`.
-`res_path()` makes every stage prefer a file this run produced and fall back to the shipped copy in
-`data/`, so you can run a later stage without rerunning the whole chain.
-
-| # | script | needs | time | produces |
-|---|---|---|---|---|
-| 1 | `01_gene_model.py` | Ensembl REST | ~5 min | all 44,208 possible KMT2C coding SNVs |
-| 2 | `02_tcga_mafs.py` | GDC, ~820 MB | 1-3 h | 2,570,542 TCGA mutations |
-| 3 | `03_background_spectrum.py` | stage 2 | ~20 min | 1,607-gene background, 96-channel spectra |
-| 4 | `04_dnds_point_indel.py` | stages 2-3 | ~2 min | `kmt2c_selection_results.csv` |
-| 5 | `05_sv_panels.py` | cBioPortal, Ensembl | ~15 min | `sv_panels.csv` |
-| 6 | `06_wgs_breast.py` | **local Drive**, Ensembl | ~30 min | `kmt2c_selection_wgs_breast.csv` |
-| 6b | `06b_rearrangements.R` | **local Drive** | ~5 min | ICGC-560 rearrangements and breakpoints |
-| 7 | `07_sv_null_model.py` | `fetch_public_data.py`, 6, 6b | ~20 min | `sv_null_model_results.csv` |
-| 8 | `08_inframe_indels.py` | stages 1, 6 | ~1 min | `kmt2c_inframe_indels.csv` |
-| 9a | `09a_extract_icgc560.sh` | **local Drive** | ~10 min | KMT2C rows from the ICGC-560 calls |
-| 9 | `09_biallelic_icgc560.py` | stage 9a | ~2 min | `kmt2c_biallelic_icgc560.csv` |
-| 10 | `10_biallelic_tcga.py` | GDC, ~1.5 GB | 2-4 h | `kmt2c_biallelic_tcga.csv` |
-| 11 | `11_figures.py` | stages 3,4,6,7,9,10 | ~2 min | the eight figures |
-| 12 | `12_report_tables.py` | result CSVs | seconds | `report_tables.md` |
-
-Run `python fetch_public_data.py` once before stage 7 (Repli-seq bigWig + GRCh37 GTF, 52 MB).
-
----
-
-## What was verified, and what was not
-
-Checked honestly, because "it compiles" is not "it runs":
-
-* **Executed end to end during packaging, output diffed against the saved result:**
-  `01_gene_model.py` — regenerates the 44,208-site table **byte-identical** to the shipped one
-  (32,250 missense / 9,942 synonymous / 2,008 nonsense / 8 stop-loss);
-  `12_report_tables.py` — regenerates `normalisation_comparison.csv` **byte-identical**.
-* **Executed during packaging:** `05_sv_panels.py` — observed counts reproduced exactly, but the
-  expectation did not, and this changed four published numbers. Read `VERIFICATION.md` before
-  using the MSK SV estimates.
-* **Byte-compiled and statically checked for undefined names, but not executed:** stages 2, 3, 4,
-  7, 8, 10, 11. Stages 2 and 10 were not run because they re-download 820 MB and 1.5 GB from the
-  GDC; 3, 4, 8 and 11 depend on their output.
-* **Cannot be verified here at all:** stages 6, 6b and 9/9a read the ICGC-560, SCAN-B and
-  Battenberg files from a private Google Drive folder that this packaging environment cannot see.
-  The code is the code that produced the published numbers, but it has not been re-executed.
-
-## Checks
+Python (for `pysam` in the worker, and the figures):
 
 ```bash
-python check_wiring.py              # every cross-stage object is produced before it is used
-python check_freshness.py           # no figure is older than the table it is drawn from
-python tests/test_guards.py         # the fetch-completeness guard, incl. the 355/505 regression
-python tests/test_biallelic_counts.py   # the 41 vs 39 two-hit counts reconcile
+module load python/3.13.1                       # O2; any Python >= 3.11 works
+python3 -m venv /n/data1/hms/dbmi/park/dglodzik/envs/kmt2c_selection
+/n/data1/hms/dbmi/park/dglodzik/envs/kmt2c_selection/bin/pip install -r requirements.txt
 ```
 
-All four pass on the shipped tree and need no data beyond `data/`. Run `check_freshness.py`
-after any rerun that changes a result table - it catches the case where a number is corrected
-in a CSV but a figure still shows the old value.
+R: a library with only dndscv and its dependencies (~30-60 min, needs internet):
 
-## Known gaps
-
-1. **GTEx.** The expression covariate in the SV null came from a GTEx API client that is not part
-   of this project. The data it returned is shipped as `data/gtex_breast_top5k.json` (top 5,000
-   genes by median TPM in breast), re-fetched with the same query during packaging. There is no
-   code here that regenerates it.
-2. **No literature was retrieved** at any point in this analysis. Section 5 of the report says so
-   explicitly. An earlier draft carried a citation and a published frequency that traced to no
-   source; both were removed.
-3. **The synonymous anomaly is unresolved.** In both WGS cohorts the *KMT2C* coding synonymous rate
-   runs about 3x its own intronic rate, which is why the dN/dS and rate-model estimates disagree
-   for missense. Caveat 2 of the report lists what was ruled out. The nonsense-versus-missense
-   ratio, which needs no synonymous denominator, is the statistic to trust at this locus.
-4. **Splice sites are counted but not modelled** — 32 pan-cancer and 4 breast splice-site mutations
-   have no expectation term.
-5. **Stage 11 needs almost everything.** The figures draw on state from stages 3, 4, 6, 7, 9 and
-   10, so there is no shortcut to regenerating them from the shipped CSVs alone.
-
-## Layout
-
+```bash
+srun --pty -A park_contrib -p priopark -c 4 --mem=8G -t 3:00:00 bash
+bash dndscv/setup_R_library.sh
+exit
 ```
-config.py              paths, KMT2C coordinates, API endpoints   <- edit this
-fetch_public_data.py   Repli-seq bigWig and GRCh37 GTF
-requirements.txt
-kmt2c_selection_report.md   the write-up
-session_execution_log.md    all 200 cells as actually run, verbatim
-VERIFICATION.md        what was re-executed during packaging and what came out
-src/                   01-12 plus 06b (R), 09a (shell), _helpers.py, figstyle.py
-data/                  shipped inputs and results; see data/MANIFEST.md for provenance + sha256
-figures/               the report's images (also copied to data/reference_figures/)
-work/  results/    outputs (work/ ships with the stage 1 and 5 outputs from the
-                       packaging verification runs, so those two stages need not be rerun)
+
+`setup_R_library.sh` creates `/n/data1/hms/dbmi/park/dglodzik/Renvs/dndscv-R-4.4.2/library`
+(override with `R_LIB=...`), with only:
+
+* dndscv, pinned to commit `1bd3b15` (master, 2026-11-20);
+* its dependencies: Bioconductor 3.20 GenomicRanges, IRanges, Biostrings, Rsamtools,
+  rtracklayer; CRAN seqinr, poilog, plyr (MASS comes with R); and whatever those pull in.
+
+It runs R with `R_LIBS_USER` emptied, so nothing is taken from other libraries. The installed
+packages and versions are written to `dndscv/R_packages.tsv`. Every job's environment is set in
+`dndscv/env.sh`.
+
+### Running
+
+From the repository root, on O2:
+
+```bash
+bash dndscv/run_dndscv_o2.sh                    # partition priopark, account park_contrib
+#   PARTITION=short ACCOUNT=park bash dndscv/run_dndscv_o2.sh   to override
 ```
+
+It submits four chained jobs:
+
+1. `01_coding_regions.R`: writes `dndscv/work/coding_regions.bed`, the coding exons and splice
+   sites of dndscv's RefCDS ± 20 bp (190,707 regions, 42 Mb).
+2. `worker/extract_coding.py` (10-task array, `worker/extract_coding.sbatch`): reads each
+   tumour's SNV and indel VCF and keeps PASS, single-ALT records in those regions; writes
+   `dndscv/work/mutations/part_*.tsv.gz` (`sampleID chr pos ref mut`, the dndscv input format).
+3. `02_run_dndscv.R breast|other`: runs dndscv per cohort and writes `dndscv/results/`.
+   `FROM_STEP=2 bash dndscv/run_dndscv_o2.sh` reruns from here, reusing the extracted mutations.
+4. `03_dndscv_figure.py`: all genes (`dndscv_all_genes.png/.pdf`), then
+   `04_kmt2c_dndscv.py [GENE]`: KMT2C (or any gene) with CIs (`KMT2C_dndscv.tsv`,
+   `KMT2C_dndscv.png/.pdf`), in the same job.
+
+`dndscv/00_make_sample_table.py` (step 0) only needs rerunning if the Chromoscope bundle changes.
+
+Run time on O2: extraction ~1 min (10 tasks); dndscv 1.5 min (breast) and 4.5 min (other),
+< 4.5 GB memory each.
+
+## Outputs (`dndscv/results/`; per cohort: `breast_*`, `other_*`)
+
+| file | content |
+|---|---|
+| `*_globaldnds.tsv` | cohort-wide dN/dS for missense, nonsense, splice, truncating, all, with 95% CIs |
+| `*_sel_cv.tsv` | the standard dndscv per-gene table for all genes (`wmis_cv`, `wnon_cv`, `wspl_cv`, `wind_cv`, p- and q-values) |
+| `*_geneci.tsv` | per-gene missense, nonsense and splice dN/dS with 95% profile-likelihood CIs (`dndscv::geneci`), IMPACT genes + TTN |
+| `*_geneindels.tsv` | per-gene frameshift ratio `wind` = observed / expected frameshift indels, IMPACT genes + TTN, with a 95% CI |
+| `dndscv_all_genes.png/.pdf` | per-gene ratio for every gene with ≥ 1 mutation of the class (grey), by class and cohort, with KMT2C, TTN and classical cancer genes highlighted. Genes with no mutation of the class can't be drawn on the log axis; the count is under each strip, and for rare classes the grey cloud sits above 1 for that reason |
+| `KMT2C_dndscv.tsv`, `KMT2C_dndscv.png/.pdf` | KMT2C: missense, nonsense, essential splice and frameshift ratios with 95% CIs, observed and expected counts (expected = observed / ratio, after dndscv's per-gene rate adjustment) and dndscv's q-value, per cohort |
+| `*_excluded.tsv` | tumours dndscv dropped for > 3000 coding mutations |
+
+dndscv reports no CI for `wind`. The CI here is a likelihood-ratio interval under dndscv's own
+indel model (the count is negative binomial with mean `wind × exp_indcv` and the fitted
+`theta`); see `wind_ci` in `02_run_dndscv.R`.
+
+Two IMPACT genes have no dndscv per-gene results: CDKN2A (dndscv splits it into
+`CDKN2A.p14arf` and `CDKN2A.p16INK4a`, which are in `*_sel_cv.tsv`) and CRLF2 (not in dndscv's
+GRCh38 RefCDS). `02_run_dndscv.R` prints every panel gene it does not find.
